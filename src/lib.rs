@@ -2,7 +2,8 @@
 //!
 //! `editor-nostd` manages an in-memory text buffer and renders via ANSI escape
 //! sequences. It does not perform any I/O itself -- the caller receives buffer
-//! contents on save (Ctrl+S) and can persist however it likes.
+//! contents on save (Ctrl+S), persists them however it likes, and calls
+//! [`Editor::mark_saved`] once the write succeeds.
 //!
 //! This crate is `#![no_std]` and depends only on `alloc` and `pc-keyboard`.
 //!
@@ -10,11 +11,12 @@
 //!
 //! - Insert, delete, backspace, and enter (line splitting)
 //! - Arrow key navigation, Home, End, Page Up, Page Down, Delete
-//! - Ctrl+S save, Ctrl+Q quit, Ctrl+X cut line
+//! - Ctrl+S save, Ctrl+Q quit, Ctrl+X cut line, Ctrl+U paste cut line
 //! - Tab inserts 4 spaces
-//! - Line-number gutter
+//! - Line-number gutter (widens automatically for large files)
 //! - Status bar with filename, modified indicator, cursor position
-//! - Vertical scrolling for large files
+//! - Vertical and horizontal scrolling for large files / long lines
+//! - CRLF line endings normalized on load
 //! - Full ANSI escape sequence rendering
 //!
 //! # Usage
@@ -30,7 +32,9 @@
 //! let action = ed.handle_key(DecodedKey::Unicode('x'));
 //! match action {
 //!     EditorAction::Continue => { /* re-render */ }
-//!     EditorAction::Save(filename) => { /* persist ed.content() */ }
+//!     EditorAction::Save(filename) => {
+//!         // persist ed.content(); then ed.mark_saved() on success
+//!     }
 //!     EditorAction::Quit => { /* exit editor */ }
 //! }
 //!
