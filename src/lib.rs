@@ -225,7 +225,7 @@ impl Editor {
 
         // ── Help bar ─────────────────────────────────────────────────────
         let _ = write!(out, "\x1b[{};1H", text_rows + 2);
-        let _ = out.write_str("\x1b[90m ^S Save  ^Q Quit  ^X Cut line\x1b[0m\x1b[K");
+        let _ = out.write_str("\x1b[90m ^S Save  ^Q Quit  ^X Cut line  ^U Paste\x1b[0m\x1b[K");
 
         // ── Position the cursor ──────────────────────────────────────────
         let screen_row = self.cursor_row.saturating_sub(self.scroll_offset) + 1;
@@ -318,6 +318,16 @@ impl Editor {
                 self.clamp_col();
                 self.ensure_cursor_visible();
                 self.modified = true;
+                EditorAction::Continue
+            }
+
+            // Ctrl+U — paste the cut line below the current line.
+            // The cut buffer is kept (yank-style) so it can be pasted again.
+            '\x15' => {
+                if let Some(line) = self.cut_buffer.clone() {
+                    self.lines.insert(self.cursor_row + 1, line);
+                    self.modified = true;
+                }
                 EditorAction::Continue
             }
 
@@ -579,6 +589,29 @@ mod tests {
         let row: usize = parts.next().unwrap().parse().unwrap();
         let col: usize = parts.next().unwrap().parse().unwrap();
         (row, col)
+    }
+
+    #[test]
+    fn ctrl_u_pastes_cut_line() {
+        let mut ed = Editor::new(80, 24);
+        ed.load("f.txt", "aaa\nbbb");
+        ed.handle_key(DecodedKey::Unicode('\x18')); // Ctrl+X cuts "aaa"
+        assert_eq!(ed.content(), "bbb");
+        ed.handle_key(DecodedKey::Unicode('\x15')); // Ctrl+U pastes below
+        assert_eq!(ed.content(), "bbb\naaa");
+        assert!(ed.modified);
+        // The cut buffer survives pasting (yank-style), so repeat pastes work.
+        ed.handle_key(DecodedKey::Unicode('\x15'));
+        assert_eq!(ed.content(), "bbb\naaa\naaa");
+    }
+
+    #[test]
+    fn ctrl_u_without_cut_is_noop() {
+        let mut ed = Editor::new(80, 24);
+        ed.load("f.txt", "only");
+        ed.handle_key(DecodedKey::Unicode('\x15'));
+        assert_eq!(ed.content(), "only");
+        assert!(!ed.modified);
     }
 
     #[test]
