@@ -85,8 +85,22 @@ pub struct Editor {
 }
 
 // ─── Line-number gutter width ────────────────────────────────────────────────
-// We use a fixed 6-char gutter: "NNN | " where NNN is right-justified.
-const GUTTER_WIDTH: usize = 6; // e.g. "  1 | "
+// The gutter is "NNNN │ ": a right-justified line number, a space, and the │
+// separator. GUTTER_WIDTH is the *minimum* (fits 4-digit line numbers); the
+// actual width grows with the file via Editor::gutter_width() so that files
+// with more than 9999 lines don't shift the text and desync the cursor.
+const GUTTER_WIDTH: usize = 6; // minimum: "  1 │ "
+
+/// Number of decimal digits in `n` (at least 1).
+fn decimal_digits(n: usize) -> usize {
+    let mut digits = 1;
+    let mut v = n;
+    while v >= 10 {
+        v /= 10;
+        digits += 1;
+    }
+    digits
+}
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
@@ -160,6 +174,7 @@ impl Editor {
 
         let text_rows = self.text_rows();
         let text_cols = self.text_cols();
+        let gutter_digits = self.gutter_width() - 2;
 
         for row in 0..text_rows {
             let line_idx = self.scroll_offset + row;
@@ -169,7 +184,12 @@ impl Editor {
 
             if line_idx < self.lines.len() {
                 // Line number in gutter (1-indexed).
-                let _ = write!(out, "\x1b[90m{:>4} \x1b[34m\u{2502}\x1b[0m", line_idx + 1);
+                let _ = write!(
+                    out,
+                    "\x1b[90m{:>w$} \x1b[34m\u{2502}\x1b[0m",
+                    line_idx + 1,
+                    w = gutter_digits
+                );
 
                 // Line content, windowed by the horizontal scroll offset.
                 let line = &self.lines[line_idx];
@@ -180,7 +200,12 @@ impl Editor {
                 }
             } else {
                 // Tilde for lines past end of file.
-                let _ = write!(out, "\x1b[90m   ~ \x1b[34m\u{2502}\x1b[0m");
+                let _ = write!(
+                    out,
+                    "\x1b[90m{:>w$} \x1b[34m\u{2502}\x1b[0m",
+                    "~",
+                    w = gutter_digits
+                );
             }
 
             // Clear to end of line.
@@ -229,7 +254,8 @@ impl Editor {
 
         // ── Position the cursor ──────────────────────────────────────────
         let screen_row = self.cursor_row.saturating_sub(self.scroll_offset) + 1;
-        let screen_col = self.cursor_col.saturating_sub(self.h_scroll) + GUTTER_WIDTH + 1;
+        let screen_col =
+            self.cursor_col.saturating_sub(self.h_scroll) + self.gutter_width() + 1;
         let _ = write!(out, "\x1b[{};{}H", screen_row, screen_col);
 
         // Show cursor.
@@ -265,11 +291,18 @@ impl Editor {
 
     /// Number of columns available for text (excludes the gutter).
     fn text_cols(&self) -> usize {
-        if self.width > GUTTER_WIDTH {
-            self.width - GUTTER_WIDTH
+        let gw = self.gutter_width();
+        if self.width > gw {
+            self.width - gw
         } else {
             1
         }
+    }
+
+    /// Width of the line-number gutter in terminal columns.
+    fn gutter_width(&self) -> usize {
+        let digits = decimal_digits(self.lines.len().max(1));
+        core::cmp::max(digits + 2, GUTTER_WIDTH)
     }
 
     /// Ensure the cursor is within the visible scroll window (both axes).
@@ -589,6 +622,28 @@ mod tests {
         let row: usize = parts.next().unwrap().parse().unwrap();
         let col: usize = parts.next().unwrap().parse().unwrap();
         (row, col)
+    }
+
+    #[test]
+    fn gutter_widens_for_large_files() {
+        let mut ed = Editor::new(80, 24);
+        let mut content = String::new();
+        for i in 0..10_001 {
+            if i > 0 {
+                content.push('\n');
+            }
+            content.push_str("line");
+        }
+        ed.load("big.txt", &content);
+        for _ in 0..10_000 {
+            ed.handle_key(DecodedKey::RawKey(KeyCode::ArrowDown));
+        }
+        let rendered = ed.render();
+        // The 5-digit line number must fit inside the gutter: text and cursor
+        // stay aligned (gutter = 5 digits + space + bar = 7 cols, text at col 8).
+        assert!(rendered.contains("\x1b[90m10001 \x1b[34m"));
+        let (_row, col) = last_cursor_position(&rendered);
+        assert_eq!(col, 8);
     }
 
     #[test]
