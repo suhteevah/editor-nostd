@@ -70,6 +70,8 @@ pub struct Editor {
     cursor_col: usize,
     /// First visible line index (vertical scroll offset).
     scroll_offset: usize,
+    /// First visible column of the current line (horizontal scroll offset).
+    h_scroll: usize,
     /// Name shown in the status bar.
     filename: String,
     /// Whether the buffer has been modified since last save/load.
@@ -96,6 +98,7 @@ impl Editor {
             cursor_row: 0,
             cursor_col: 0,
             scroll_offset: 0,
+            h_scroll: 0,
             filename: String::from("[untitled]"),
             modified: false,
             width,
@@ -126,6 +129,7 @@ impl Editor {
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.scroll_offset = 0;
+        self.h_scroll = 0;
         self.modified = false;
     }
 
@@ -167,10 +171,11 @@ impl Editor {
                 // Line number in gutter (1-indexed).
                 let _ = write!(out, "\x1b[90m{:>4} \x1b[34m\u{2502}\x1b[0m", line_idx + 1);
 
-                // Line content, truncated to fit.
+                // Line content, windowed by the horizontal scroll offset.
                 let line = &self.lines[line_idx];
-                let end = core::cmp::min(line.len(), text_cols);
-                for ch in &line[..end] {
+                let start = core::cmp::min(self.h_scroll, line.len());
+                let end = core::cmp::min(start + text_cols, line.len());
+                for ch in &line[start..end] {
                     out.push(*ch);
                 }
             } else {
@@ -223,8 +228,8 @@ impl Editor {
         let _ = out.write_str("\x1b[90m ^S Save  ^Q Quit  ^X Cut line\x1b[0m\x1b[K");
 
         // ── Position the cursor ──────────────────────────────────────────
-        let screen_row = self.cursor_row - self.scroll_offset + 1;
-        let screen_col = self.cursor_col + GUTTER_WIDTH + 1;
+        let screen_row = self.cursor_row.saturating_sub(self.scroll_offset) + 1;
+        let screen_col = self.cursor_col.saturating_sub(self.h_scroll) + GUTTER_WIDTH + 1;
         let _ = write!(out, "\x1b[{};{}H", screen_row, screen_col);
 
         // Show cursor.
@@ -267,13 +272,19 @@ impl Editor {
         }
     }
 
-    /// Ensure the cursor is within the visible scroll window.
+    /// Ensure the cursor is within the visible scroll window (both axes).
     fn ensure_cursor_visible(&mut self) {
         let rows = self.text_rows();
         if self.cursor_row < self.scroll_offset {
             self.scroll_offset = self.cursor_row;
         } else if self.cursor_row >= self.scroll_offset + rows {
             self.scroll_offset = self.cursor_row - rows + 1;
+        }
+        let cols = self.text_cols();
+        if self.cursor_col < self.h_scroll {
+            self.h_scroll = self.cursor_col;
+        } else if self.cursor_col >= self.h_scroll + cols {
+            self.h_scroll = self.cursor_col - cols + 1;
         }
     }
 
@@ -286,7 +297,7 @@ impl Editor {
     }
 
     fn handle_unicode(&mut self, c: char) -> EditorAction {
-        match c {
+        let action = match c {
             // Ctrl+S — save.
             '\x13' => EditorAction::Save(self.filename.clone()),
 
@@ -361,7 +372,10 @@ impl Editor {
 
             // Ignore other control characters.
             _ => EditorAction::Continue,
-        }
+        };
+        // Any keypress may have moved the cursor; keep it on screen.
+        self.ensure_cursor_visible();
+        action
     }
 
     fn handle_raw_key(&mut self, key: KeyCode) -> EditorAction {
@@ -432,6 +446,8 @@ impl Editor {
             }
             _ => {}
         }
+        // Any keypress may have moved the cursor; keep it on screen.
+        self.ensure_cursor_visible();
         EditorAction::Continue
     }
 }
@@ -540,6 +556,36 @@ mod tests {
         assert_eq!(ed.cursor_col, 1);
         ed.handle_key(DecodedKey::RawKey(KeyCode::ArrowLeft));
         assert_eq!(ed.cursor_col, 0);
+    }
+
+    /// Parse the final cursor-positioning escape (`\x1b[{row};{col}H`)
+    /// that `render()` emits just before showing the cursor.
+    fn last_cursor_position(screen: &str) -> (usize, usize) {
+        let head = screen
+            .strip_suffix("\x1b[?25h")
+            .expect("render ends with show-cursor");
+        let idx = head.rfind("\x1b[").expect("has positioning escape");
+        let spec = &head[idx + 2..];
+        let spec = spec.strip_suffix('H').expect("H-terminated");
+        let mut parts = spec.split(';');
+        let row: usize = parts.next().unwrap().parse().unwrap();
+        let col: usize = parts.next().unwrap().parse().unwrap();
+        (row, col)
+    }
+
+    #[test]
+    fn cursor_stays_on_screen_on_long_lines() {
+        let mut ed = Editor::new(20, 10);
+        ed.load("f.txt", &"x".repeat(100));
+        ed.handle_key(DecodedKey::RawKey(KeyCode::End));
+        assert_eq!(ed.cursor_col, 100);
+        let (row, col) = last_cursor_position(&ed.render());
+        assert!(col <= 20, "cursor col {col} past right edge");
+        assert!((1..=10).contains(&row), "cursor row {row} off screen");
+        // Scrolling back to the start brings the cursor to the first text column.
+        ed.handle_key(DecodedKey::RawKey(KeyCode::Home));
+        let (_row2, col2) = last_cursor_position(&ed.render());
+        assert_eq!(col2, GUTTER_WIDTH + 1);
     }
 
     #[test]
