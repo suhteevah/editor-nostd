@@ -105,11 +105,20 @@ impl Editor {
     }
 
     /// Load file content into the editor, replacing whatever was there.
+    ///
+    /// CRLF line endings are normalized to LF: a trailing `\r` on each line
+    /// is dropped. Otherwise `render()` would emit the stray `\r` verbatim,
+    /// which terminals interpret as "return cursor to column 0" and the line
+    /// would render corrupted.
     pub fn load(&mut self, filename: &str, content: &str) {
         self.filename = String::from(filename);
         self.lines.clear();
         for line in content.split('\n') {
-            self.lines.push(line.chars().collect());
+            let mut chars: Vec<char> = line.chars().collect();
+            if chars.last() == Some(&'\r') {
+                chars.pop();
+            }
+            self.lines.push(chars);
         }
         if self.lines.is_empty() {
             self.lines.push(Vec::new());
@@ -531,6 +540,17 @@ mod tests {
         assert_eq!(ed.cursor_col, 1);
         ed.handle_key(DecodedKey::RawKey(KeyCode::ArrowLeft));
         assert_eq!(ed.cursor_col, 0);
+    }
+
+    #[test]
+    fn load_normalizes_crlf_line_endings() {
+        let mut ed = Editor::new(80, 24);
+        ed.load("f.txt", "a\r\nb\r\n");
+        // A stray \r at end-of-line would be emitted verbatim by render(),
+        // resetting the terminal cursor to column 0 mid-line.
+        assert_eq!(ed.lines[0], vec!['a']);
+        assert_eq!(ed.content(), "a\nb\n");
+        assert!(!ed.render().contains('\r'));
     }
 
     #[test]
