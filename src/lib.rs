@@ -284,6 +284,17 @@ impl Editor {
         s
     }
 
+    /// Mark the buffer as saved, clearing the modified flag.
+    ///
+    /// The editor performs no I/O itself: after it returns
+    /// [`EditorAction::Save`], the caller persists [`Editor::content`]. Call
+    /// this once that write succeeds so the status bar stops showing the
+    /// `[+]` modified indicator. Without it the flag (and the indicator) can
+    /// never be cleared, since the buffer fields are private.
+    pub fn mark_saved(&mut self) {
+        self.modified = false;
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     /// Number of rows available for text (excludes status bar + help bar).
@@ -636,6 +647,21 @@ mod tests {
         let rest = &rendered[start..];
         let end = rest.find("\x1b[0m").expect("reset after status bar");
         String::from(&rest[..end])
+    }
+
+    #[test]
+    fn mark_saved_clears_modified_flag() {
+        let mut ed = Editor::new(80, 24);
+        ed.load("f.txt", "x");
+        assert!(!ed.modified);
+        ed.handle_key(DecodedKey::Unicode('y')); // an edit
+        assert!(ed.modified);
+        // Before: no way to clear the flag — the [+] indicator was stuck on
+        // forever, even after the caller had persisted the buffer.
+        ed.mark_saved();
+        assert!(!ed.modified);
+        let bar = status_bar_segment(&ed.render());
+        assert!(!bar.contains("[+]"));
     }
 
     #[test]
