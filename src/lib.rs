@@ -379,6 +379,14 @@ impl Editor {
     }
 
     fn handle_raw_key(&mut self, key: KeyCode) -> EditorAction {
+        // Depending on the terminal and keyboard layout, the same physical
+        // key can arrive either as Unicode or as a raw key code; handle both.
+        match key {
+            KeyCode::Backspace => return self.handle_unicode('\x7f'),
+            KeyCode::Tab => return self.handle_unicode('\t'),
+            KeyCode::Return | KeyCode::NumpadEnter => return self.handle_unicode('\n'),
+            _ => {}
+        }
         match key {
             KeyCode::ArrowUp => {
                 if self.cursor_row > 0 {
@@ -571,6 +579,23 @@ mod tests {
         let row: usize = parts.next().unwrap().parse().unwrap();
         let col: usize = parts.next().unwrap().parse().unwrap();
         (row, col)
+    }
+
+    #[test]
+    fn raw_keys_backspace_tab_return() {
+        let mut ed = Editor::new(80, 24);
+        ed.load("f.txt", "ab");
+        ed.cursor_col = 2;
+        // Depending on terminal/layout, these keys can arrive as raw key
+        // codes instead of Unicode; they must behave identically.
+        ed.handle_key(DecodedKey::RawKey(KeyCode::Backspace));
+        assert_eq!(ed.content(), "a");
+        ed.handle_key(DecodedKey::RawKey(KeyCode::Tab));
+        assert_eq!(ed.content(), "a    ");
+        ed.handle_key(DecodedKey::RawKey(KeyCode::Return));
+        assert_eq!(ed.lines.len(), 2);
+        ed.handle_key(DecodedKey::RawKey(KeyCode::NumpadEnter));
+        assert_eq!(ed.lines.len(), 3);
     }
 
     #[test]
