@@ -233,19 +233,26 @@ impl Editor {
             s
         };
 
-        let _ = out.write_str(&left);
-
-        // Fill the gap with spaces.
-        let fill = if self.width > left.len() + right.len() {
-            self.width - left.len() - right.len()
-        } else {
-            0
-        };
+        // Measure in characters, not bytes: byte-length misplaces the
+        // right-aligned block for multibyte filenames, and a filename longer
+        // than the terminal would wrap the line and corrupt the screen. Trim
+        // `left` as needed and always keep `right` (Ln/Col) fully visible.
+        let right_len = right.chars().count();
+        let left_room = self.width.saturating_sub(right_len);
+        let mut status: String = left.chars().take(left_room).collect();
+        let fill = self
+            .width
+            .saturating_sub(status.chars().count() + right_len);
         for _ in 0..fill {
-            out.push(' ');
+            status.push(' ');
+        }
+        status.push_str(&right);
+        // Final clamp for degenerate widths where `right` alone doesn't fit.
+        if status.chars().count() > self.width {
+            status = status.chars().take(self.width).collect();
         }
 
-        let _ = out.write_str(&right);
+        let _ = out.write_str(&status);
         let _ = out.write_str("\x1b[0m"); // Reset.
 
         // ── Help bar ─────────────────────────────────────────────────────
@@ -254,8 +261,7 @@ impl Editor {
 
         // ── Position the cursor ──────────────────────────────────────────
         let screen_row = self.cursor_row.saturating_sub(self.scroll_offset) + 1;
-        let screen_col =
-            self.cursor_col.saturating_sub(self.h_scroll) + self.gutter_width() + 1;
+        let screen_col = self.cursor_col.saturating_sub(self.h_scroll) + self.gutter_width() + 1;
         let _ = write!(out, "\x1b[{};{}H", screen_row, screen_col);
 
         // Show cursor.
@@ -622,6 +628,49 @@ mod tests {
         let row: usize = parts.next().unwrap().parse().unwrap();
         let col: usize = parts.next().unwrap().parse().unwrap();
         (row, col)
+    }
+
+    /// Extract the reverse-video status-bar segment from `render()` output.
+    fn status_bar_segment(rendered: &str) -> String {
+        let start = rendered.find("\x1b[7m").expect("reverse video") + 4;
+        let rest = &rendered[start..];
+        let end = rest.find("\x1b[0m").expect("reset after status bar");
+        String::from(&rest[..end])
+    }
+
+    #[test]
+    fn status_bar_never_exceeds_terminal_width() {
+        let width = 40;
+        let mut ed = Editor::new(width, 24);
+        ed.load(&"a".repeat(100), "x");
+        let bar = status_bar_segment(&ed.render());
+        assert!(
+            bar.chars().count() <= width,
+            "status bar {} chars overflows width {}",
+            bar.chars().count(),
+            width
+        );
+        // The Ln/Col indicator is the important part and must survive truncation.
+        assert!(bar.contains("Ln 1"));
+        assert!(bar.contains("Col 1"));
+    }
+
+    #[test]
+    fn status_bar_multibyte_name_is_char_aligned() {
+        // 'é' is 2 bytes but 1 char; measuring the fill in bytes misplaces the
+        // right-aligned Ln/Col block. The bar must be exactly `width` chars wide.
+        let mut ed = Editor::new(40, 24);
+        ed.load("café.txt", "x");
+        let bar = status_bar_segment(&ed.render());
+        assert_eq!(bar.chars().count(), 40);
+    }
+
+    #[test]
+    fn status_bar_fills_to_exact_width() {
+        let mut ed = Editor::new(40, 24);
+        ed.load("f.txt", "x");
+        let bar = status_bar_segment(&ed.render());
+        assert_eq!(bar.chars().count(), 40);
     }
 
     #[test]
