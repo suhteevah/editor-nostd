@@ -11,13 +11,14 @@ A minimal nano-like text editor for `#![no_std]` environments. Works on bare-met
 - **`#![no_std]` + `alloc`** -- no OS dependencies
 - Insert, delete, backspace, enter (line splitting)
 - Arrow key navigation, Home, End, Page Up, Page Down, Delete
-- Ctrl+S save, Ctrl+Q quit, Ctrl+X cut line
+- Ctrl+S save, Ctrl+Q quit, Ctrl+X cut line, Ctrl+U paste cut line
 - Tab inserts 4 spaces
-- Line-number gutter
+- Line-number gutter (widens automatically for large files)
 - Status bar with filename, modified indicator, and cursor position
-- Vertical scrolling for large files
+- Vertical and horizontal scrolling (cursor and text always stay on screen)
+- CRLF line endings normalized on load
 - Full ANSI escape sequence rendering
-- 12 tests covering all core operations
+- 22 tests covering all core operations
 
 ## Usage
 
@@ -49,7 +50,8 @@ match action {
     }
     EditorAction::Save(filename) => {
         let content = ed.content();
-        // Persist content to your storage
+        // Persist content to your storage; once the write succeeds:
+        //   ed.mark_saved();  // clears the [+] modified indicator
     }
     EditorAction::Quit => {
         // Exit the editor
@@ -64,6 +66,7 @@ The editor maintains an in-memory buffer of lines (`Vec<Vec<char>>`) and renders
 1. Feeding keypresses via `handle_key()`
 2. Writing the ANSI output from `render()` to a display
 3. Persisting file contents when `EditorAction::Save` is returned
+4. Calling `mark_saved()` after a successful persist to clear the modified indicator
 
 This design makes it suitable for bare-metal OS kernels, embedded displays, or any environment where you control the I/O layer.
 
@@ -74,6 +77,7 @@ This design makes it suitable for bare-metal OS kernels, embedded displays, or a
 | Ctrl+S | Save (returns `EditorAction::Save`) |
 | Ctrl+Q | Quit (returns `EditorAction::Quit`) |
 | Ctrl+X | Cut current line |
+| Ctrl+U | Paste cut line below the cursor |
 | Tab | Insert 4 spaces |
 | Arrow keys | Move cursor |
 | Home / End | Move to start / end of line |
